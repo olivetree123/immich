@@ -4,25 +4,8 @@ FROM python:3.11-bookworm@sha256:aa23850b91cb4c7faedac8ca9aa74ddc6eb03529a519145
 
 FROM python:3.13-slim-trixie@sha256:3de9a8d7aedbb7984dc18f2dff178a7850f16c1ae7c34ba9d7ecc23d0755e35f AS builder-openvino
 
-FROM builder-cpu AS builder-cuda
-
-FROM builder-cpu AS builder-armnn
-
-# renovate: datasource=github-releases depName=ARM-software/armnn
-ARG ARMNN_VERSION="v24.05"
-
-ENV ARMNN_PATH=/opt/armnn
-COPY ann /opt/ann
-RUN mkdir /opt/armnn && \
-    curl -SL "https://github.com/ARM-software/armnn/releases/download/${ARMNN_VERSION}/ArmNN-linux-aarch64.tar.gz" | tar -zx -C /opt/armnn && \
-    cd /opt/ann && \
-    sh build.sh
-
-FROM builder-cpu AS builder-rknn
-
 # Warning: 25GiB+ disk space required to pull this image
 # TODO: find a way to reduce the image size
-FROM rocm/dev-ubuntu-24.04:7.2-complete@sha256:86e11093b4a7ec2a79b1b6701d10e840a6994f21c7e05929b51eb9be361c683a AS builder-rocm
 
 FROM builder-${DEVICE} AS builder
 
@@ -61,58 +44,6 @@ RUN apt-get update && \
     apt-get remove wget -yqq && \
     rm -rf /var/lib/apt/lists/*
 
-FROM nvidia/cuda:12.2.2-runtime-ubuntu22.04@sha256:94c1577b2cd9dd6c0312dc04dff9cb2fdce2b268018abc3d7c2dbcacf1155000 AS prod-cuda
-
-ENV LD_PRELOAD=/usr/lib/libmimalloc.so.2 \
-    MACHINE_LEARNING_MODEL_ARENA=false
-
-RUN apt-get update && \
-    # Pascal support was dropped in 9.11
-    apt-get install --no-install-recommends -yqq libcudnn9-cuda-12=9.10.2.21-1 && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
-
-COPY --from=builder-cuda /usr/local/bin/python3 /usr/local/bin/python3
-COPY --from=builder-cuda /usr/local/lib/python3.11 /usr/local/lib/python3.11
-COPY --from=builder-cuda /usr/local/lib/libpython3.11.so /usr/local/lib/libpython3.11.so
-
-FROM rocm/dev-ubuntu-24.04:7.2-complete@sha256:86e11093b4a7ec2a79b1b6701d10e840a6994f21c7e05929b51eb9be361c683a AS prod-rocm
-
-RUN apt-get update && apt-get install --no-install-recommends -yqq migraphx miopen-hip && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
-
-FROM prod-cpu AS prod-armnn
-
-ENV LD_LIBRARY_PATH=/opt/armnn \
-    LD_PRELOAD=/usr/lib/libmimalloc.so.2 \
-    MACHINE_LEARNING_MODEL_ARENA=false
-
-RUN apt-get update && apt-get install -y --no-install-recommends ocl-icd-libopencl1 mesa-opencl-icd libgomp1 && \
-    rm -rf /var/lib/apt/lists/* && \
-    mkdir --parents /etc/OpenCL/vendors && \
-    echo "/usr/lib/libmali.so" > /etc/OpenCL/vendors/mali.icd && \
-    mkdir /opt/armnn
-
-COPY --from=builder-armnn \
-    /opt/armnn/libarmnn.so.?? \
-    /opt/armnn/libarmnnOnnxParser.so.?? \
-    /opt/armnn/libarmnnDeserializer.so.?? \
-    /opt/armnn/libarmnnTfLiteParser.so.?? \
-    /opt/armnn/libprotobuf.so.?.??.?.? \
-    /opt/ann/libann.s[o] \
-    /opt/ann/build.sh \
-    /opt/armnn/
-
-FROM prod-cpu AS prod-rknn
-
-# renovate: datasource=github-tags depName=airockchip/rknn-toolkit2
-ARG RKNN_TOOLKIT_VERSION="v2.3.0"
-
-ENV LD_PRELOAD=/usr/lib/libmimalloc.so.2 \
-    MACHINE_LEARNING_MODEL_ARENA=false
-
-ADD --checksum=sha256:73993ed4b440460825f21611731564503cc1d5a0c123746477da6cd574f34885 "https://github.com/airockchip/rknn-toolkit2/raw/refs/tags/${RKNN_TOOLKIT_VERSION}/rknpu2/runtime/Linux/librknn_api/aarch64/librknnrt.so" /usr/lib/
 
 FROM prod-${DEVICE} AS prod
 
